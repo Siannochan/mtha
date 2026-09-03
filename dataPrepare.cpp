@@ -4,70 +4,87 @@
 #include <vector>
 #include <cstring>
 #include <chrono>
+
 using namespace std;
 
-const int LEN = 1e4;
+const int LEN = 10000;
 const unsigned int BLOCK_SIZE = 1000;
-
 
 void postingGen(const string& filename)
 {
     ifstream infile(filename);
-    char sk[LEN], metric[LEN], tagk[LEN], tagv[LEN];
+    char sk[LEN]{0}, metric[LEN]{0}, tagk[LEN]{0}, tagv[LEN]{0};
     unordered_map<string, vector<unsigned>> posting;
     vector<pair<string, pair<unsigned, unsigned>>> metricRange;
+
     unsigned skCnt = 0;
     string lastMetric = "Siannodel";
     ofstream blockFile("serieskey/block0");
-    while(infile.getline(sk, LEN - 1))
+
+    while(infile.getline(sk, LEN -1))
     {
-        if(skCnt && skCnt / BLOCK_SIZE != (skCnt - 1) / BLOCK_SIZE)
+        if(skCnt != 0 && (skCnt / BLOCK_SIZE) != ((skCnt - 1)/ BLOCK_SIZE))
         {
             blockFile.close();
             blockFile.open("serieskey/block" + to_string(skCnt / BLOCK_SIZE));
             cout << skCnt / BLOCK_SIZE << endl;
         }
         blockFile << sk << endl;
-        ++skCnt;
+        skCnt++;
+
         unsigned i;
-        // read the metric part.
+        // parse metric
         for(i = 1; sk[i] != '\u001E'; ++i)
-            metric[i - 1] = sk[i];
-        metric[i - 1] = '\0';
+        {
+            metric[i-1] = sk[i];
+        }
+        metric[i-1] = '\0';
+
         if(metric != lastMetric)
         {
             if(lastMetric != "Siannodel")
-                metricRange.emplace_back(make_pair(lastMetric, make_pair(
-                    (metricRange.size() == 0 ? 1 : metricRange[metricRange.size() - 1].second.second + 1),
-                    skCnt - 1)));
+            {
+                unsigned l_val = metricRange.empty() ? 1 : metricRange.back().second.second + 1;
+                metricRange.emplace_back(make_pair(lastMetric, make_pair(l_val, skCnt - 1)));
+            }
             lastMetric = metric;
         }
-        // read the tagkv part.
+
+        // parse tag‑key‑value
         bool now_tagk = true;
         unsigned j = 0;
         for(++i;; ++i)
         {
-            if(sk[i] == '\u001D' || sk[i + 1] == '\0')
+            if(sk[i] == '\u001D' || sk[i+1] == '\0')
             {
                 tagv[j] = '\0';
-                string tagk_str = tagk, tagv_str = tagv;
-                auto res = posting.find(tagk_str + "\u001F" + tagv_str);
-                if(res == posting.end())
+                string tagk_str(tagk);
+                string tagv_str(tagv);
+                string key = tagk_str + "\u001F" + tagv_str;
+                auto it = posting.find(key);
+                if(it == posting.end())
                 {
                     vector<unsigned> vec;
-                    vec.emplace_back(skCnt);
-                    posting.insert(make_pair(tagk_str + "\u001F" + tagv_str, vec));
+                    vec.push_back(skCnt);
+                    posting.insert(make_pair(key, vec));
                 }
                 else
-                    res->second.emplace_back(skCnt);
-
-                if(sk[i + 1] == '\0') break;
+                {
+                    it->second.push_back(skCnt);
+                }
+                if(sk[i+1] == '\0')
+                    break;
                 now_tagk = true;
                 j = 0;
                 continue;
             }
             if(sk[i] == '\u001F')
-            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
+            {
+                now_tagk = false;
+                tagk[j] = '\0';
+                j = 0;
+                continue;
+            }
             if(now_tagk)
                 tagk[j++] = sk[i];
             else
@@ -77,141 +94,49 @@ void postingGen(const string& filename)
     infile.close();
     blockFile.close();
 
-    // posting part.
     vector<pair<string, unsigned long long>> tagkv2offset;
-
-    cout << posting.size() << endl;
     unsigned long long allLength = 0;
-    for(auto &i : posting) allLength += i.second.size();
+    for(auto& entry : posting)
+    {
+        allLength += entry.second.size();
+    }
+    cout << posting.size() << endl;
     cout << allLength / posting.size() << endl;
 
     ofstream outfile("originPosting", ios::out | ios::binary);
-    for(auto &i : posting)
+    for(auto& entry : posting)
     {
-        tagkv2offset.emplace_back(make_pair(i.first, outfile.tellp()));
-        unsigned siz = i.second.size();
-        outfile.write(reinterpret_cast<char const*>(&siz), sizeof(unsigned));
-        for(auto &j : i.second)
-            outfile.write(reinterpret_cast<char const*>(&j), sizeof(unsigned));
+        tagkv2offset.emplace_back(make_pair(entry.first, outfile.tellp()));
+        unsigned siz = static_cast<unsigned>(entry.second.size());
+        outfile.write(reinterpret_cast<const char*>(&siz), sizeof(unsigned));
+        for(auto num : entry.second)
+        {
+            outfile.write(reinterpret_cast<const char*>(&num), sizeof(unsigned));
+        }
     }
     outfile.close();
 
-    // tagkv map part.
     outfile.open("tagkvMp");
-    for(auto &i : tagkv2offset)
-        outfile << i.first << endl << i.second << endl;
+    for(auto& entry : tagkv2offset)
+    {
+        outfile << entry.first << '\n' << entry.second << '\n';
+    }
     outfile.close();
 
-    // metric range part.
     outfile.open("metricInfo");
-    for(auto &i : metricRange)
-        outfile << i.first << ' ' << i.second.first << ' ' << i.second.second << endl;
+    for(auto& entry : metricRange)
+    {
+        outfile << entry.first << ' ' << entry.second.first << ' ' << entry.second.second << '\n';
+    }
     outfile.close();
-
-
-//    // statistics for Table4.
-//    unsigned long long postingLengthSum = 0;
-//    vector<pair<string, vector<unsigned>>> postingVec(posting.begin(), posting.end());
-//    for(auto &i: postingVec)
-//        postingLengthSum += i.second.size();
-//    cout << "avg len: " << postingLengthSum / postingVec.size() << endl;
-//    cout << "term cnt: " << postingVec.size() << endl;
 }
-
-//char sk[(int)2e7][LEN];
-//
-//void throughputTest(const string& filename)
-//{
-//    ifstream infile(filename);
-//    unsigned iter = 0;
-//    while(infile.getline(sk[iter], LEN - 1)) ++iter;
-//    infile.close();
-//
-//    auto start = chrono::system_clock::now();
-//
-//    char metric[LEN], tagk[LEN], tagv[LEN];
-//    unordered_map<string, vector<unsigned>> posting;
-//    vector<pair<string, pair<unsigned, unsigned>>> metricRange;
-//    unsigned skCnt = 0;
-//    string lastMetric = "Siannodel";
-//    for(int skNow = 0; skNow < iter; ++skNow)
-//    {
-//        ++skCnt;
-//        unsigned i;
-//        // read the metric part.
-//        for(i = 1; sk[skNow][i] != '\u001E'; ++i)
-//            metric[i - 1] = sk[skNow][i];
-//        metric[i - 1] = '\0';
-//        if(metric != lastMetric)
-//        {
-//            if(lastMetric != "Siannodel")
-//                metricRange.emplace_back(make_pair(lastMetric, make_pair(
-//                        (metricRange.size() == 0 ? 1 : metricRange[metricRange.size() - 1].second.second + 1),
-//                        skCnt - 1)));
-//            lastMetric = metric;
-//        }
-//        // read the tagkv part.
-//        bool now_tagk = true;
-//        unsigned j = 0;
-//        for(++i;; ++i)
-//        {
-//            if(sk[skNow][i] == '\u001D' || sk[skNow][i + 1] == '\0')
-//            {
-//                tagv[j] = '\0';
-//                string tagk_str = tagk, tagv_str = tagv;
-//                auto res = posting.find(tagk_str + "\u001F" + tagv_str);
-//                if(res == posting.end())
-//                {
-//                    vector<unsigned> vec;
-//                    vec.emplace_back(skCnt);
-//                    posting.insert(make_pair(tagk_str + "\u001F" + tagv_str, vec));
-//                }
-//                else
-//                    res->second.emplace_back(skCnt);
-//
-//                if(sk[skNow][i + 1] == '\0') break;
-//                now_tagk = true;
-//                j = 0;
-//                continue;
-//            }
-//            if(sk[skNow][i] == '\u001F')
-//            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
-//            if(now_tagk)
-//                tagk[j++] = sk[skNow][i];
-//            else
-//                tagv[j++] = sk[skNow][i];
-//        }
-//    }
-//    auto end = chrono::system_clock::now();
-//    auto duration = chrono::duration_cast<chrono::microseconds>(end - start);
-//    cout << "Index construct time cost: " << ((double)(duration.count()) *
-//                              chrono::microseconds::period::num / chrono::microseconds::period::den) << endl;
-//
-//    start = chrono::system_clock::now();
-//
-//    string skStr;
-//    for(int i = 0; i < iter; ++i) skStr = sk[i];
-//
-//    end = chrono::system_clock::now();
-//    duration = chrono::duration_cast<chrono::microseconds>(end - start);
-//    cout << "Pure write time cost: " << ((double)(duration.count()) *
-//                                              chrono::microseconds::period::num / chrono::microseconds::period::den) << endl;
-//
-//    cout << "Sk count: " << iter << endl;
-//}
 
 int main()
 {
-    auto start = chrono::system_clock::now();
+    auto t0 = chrono::system_clock::now();
     postingGen("../TimescaleDB/TSDataInKFormat");
-    auto end = chrono::system_clock::now();
-    cout << ((double)((chrono::duration_cast<chrono::microseconds>(end - start)).count()) *
-                              chrono::microseconds::period::num) << endl;
-    //throughputTest("../newData/series-key-10047");
+    auto t1 = chrono::system_clock::now();
+    auto cost = chrono::duration_cast<chrono::microseconds>(t1 - t0);
+    cout << static_cast<double>(cost.count()) * chrono::microseconds::period::num << endl;
     return 0;
 }
-./tsbs_generate_data --use-case="devops" --seed=123 --scale=4000 \
-    --timestamp-start="2016-01-01T00:00:00Z" \
-    --timestamp-end="2016-01-04T00:00:00Z" \
-    --log-interval="10s" --format="timescaledb"\
-    | gzip > /home/hst/TSBS/new1

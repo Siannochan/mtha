@@ -1,102 +1,123 @@
 #include <algorithm>
 #include <iomanip>
+#include <fstream>
+#include <unordered_map>
+#include <unordered_set>
+#include <string>
 #include "extract.h"
 
 using namespace std;
 
-ofstream features_file, lowFreqMetricFeaturesFile;
+ofstream features_file;
+ofstream lowFreqMetricFeaturesFile;
+
 void pre(const string& filename)
 {
     ifstream infile(filename);
     ofstream outfile("metricTagk");
     unordered_map<string, short> mp;
+
     char sk[LEN], metric[LEN], tagk[LEN], tagv[LEN];
     string lastMetric = "Siannodel";
-    unsigned long long cntAll = 0, cntMetricSize = 0;
-    vector<pair<string, pair<unsigned, unsigned>>> metricFeatureVec; // <metric, <metricFreq, metricCard>>
+    unsigned long long cntAll = 0;
+    unsigned long long cntMetricSize = 0;
+    vector<pair<string, pair<unsigned, unsigned>>> metricFeatureVec;
+
     while(infile.getline(sk, LEN - 1))
     {
-        ++cntAll, ++cntMetricSize;
+        cntAll++;
+        cntMetricSize++;
         unsigned i;
-        
-        // read the metric part.
         for(i = 1; sk[i] != '\u001E'; ++i)
-            metric[i - 1] = sk[i];
-        metric[i - 1] = '\0';
+        {
+            metric[i-1] = sk[i];
+        }
+        metric[i-1] = '\0';
+
         if(metric != lastMetric)
         {
             if(lastMetric != "Siannodel")
             {
-                for(auto &mk : mp)
-                    outfile << lastMetric << ' ' << mk.first << endl;
-                metricFeatureVec.emplace_back(make_pair(metric, make_pair(cntMetricSize, mp.size())));
+                for(auto& mk : mp)
+                {
+                    outfile << lastMetric << ' ' << mk.first << '\n';
+                }
+                metricFeatureVec.emplace_back(make_pair(lastMetric, make_pair(static_cast<unsigned>(cntMetricSize), static_cast<unsigned>(mp.size()))));
                 mp.clear();
             }
             lastMetric = metric;
             cntMetricSize = 1;
         }
 
-        // read the tagkv part.
         bool now_tagk = true;
         unsigned j = 0;
         for(++i;; ++i)
         {
-            if(sk[i] == '\u001D' || sk[i + 1] == '\0')
+            if(sk[i] == '\u001D' || sk[i+1] == '\0')
             {
                 tagv[j] = '\0';
-                string tagk_str = tagk;
+                string tagk_str(tagk);
                 if(mp.find(tagk_str) == mp.end())
-                    mp.insert(make_pair(tagk_str, 0));
-
-                if(sk[i + 1] == '\0') break;
+                {
+                    mp.insert(make_pair(tagk_str, static_cast<short>(0)));
+                }
+                if(sk[i+1] == '\0')
+                    break;
                 now_tagk = true;
                 j = 0;
                 continue;
             }
-            if(sk[i] == '\u001F' && sk[i - 1] != '\u001F')
-            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
+            if(sk[i] == '\u001F' && sk[i-1] != '\u001F')
+            {
+                now_tagk = false;
+                tagk[j] = '\0';
+                j = 0;
+                continue;
+            }
             if(now_tagk)
                 tagk[j++] = sk[i];
             else
                 tagv[j++] = sk[i];
         }
     }
-    for(auto &mk : mp)
-        outfile << metric << ' ' << mk.first << endl;
+
+    for(auto& mk : mp)
+    {
+        outfile << metric << ' ' << mk.first << '\n';
+    }
     mp.clear();
-    metricFeatureVec.emplace_back(make_pair(metric, make_pair(cntMetricSize, mp.size())));
+    metricFeatureVec.emplace_back(make_pair(metric, make_pair(static_cast<unsigned>(cntMetricSize), static_cast<unsigned>(mp.size()))));
 
     infile.close();
     outfile.close();
     cout << "all serieskeys count: " << cntAll << endl;
 
-    sort(metricFeatureVec.begin(), metricFeatureVec.end(), [=]
-    (const pair<string, pair<unsigned, unsigned>>& x, const pair<string, pair<unsigned, unsigned>>& y){
-        return x.second.first > y.second.first;
-    });
+    sort(metricFeatureVec.begin(), metricFeatureVec.end(),
+        [](const pair<string, pair<unsigned,unsigned>>& x, const pair<string, pair<unsigned,unsigned>>& y)
+        {
+            return x.second.first > y.second.first;
+        });
 
-    for(auto &i : metricFeatureVec)
-        metricFreq.insert(make_pair(i.first, i.second.first));
-
-    unsigned cntNow = 0;
-
-
+    unsigned long long cntNow = 0;
     ofstream mfFile("MetricFeatures");
-
-    for(int i = 0; /*cntNow * 100 <= cntAll * 95*/ i < metricFeatureVec.size(); ++i)
+    for(size_t i = 0; i < metricFeatureVec.size(); i++)
     {
         if(cntNow * 100 <= cntAll * 95)
+        {
             highFreqMetric.insert(metricFeatureVec[i].first);
+        }
         else
+        {
             lowFreqMetric.insert(metricFeatureVec[i].first);
+        }
         cntNow += metricFeatureVec[i].second.first;
     }
-    for(int i = 0; i < metricFeatureVec.size(); ++i)
+
+    for(auto& entry : metricFeatureVec)
     {
-        auto res = metricAccessCnt.find(metricFeatureVec[i].first);
-        mfFile << metricFeatureVec[i].first << ' ' << metricFeatureVec[i].second.first
-        << ' ' << metricFeatureVec[i].second.second << ' ';
-        mfFile << (res == metricAccessCnt.end() ? 0u : res->second) << endl;
+        auto it = metricAccessCnt.find(entry.first);
+        unsigned access = (it == metricAccessCnt.end()) ? 0U : it->second;
+        mfFile << entry.first << ' ' << entry.second.first << ' ' << entry.second.second << ' ' << access << '\n';
     }
     mfFile.close();
 }
@@ -106,134 +127,193 @@ void df(const string& filename)
     ifstream infile(filename);
     unordered_map<string, unsigned> tagkFreq;
     string metric, tagk;
+    double tmp;
     while(infile >> metric)
     {
-        infile >> tagk;
-        auto res = tagkFreq.find(tagk);
-        if(res == tagkFreq.end())
-            tagkFreq.insert(make_pair(tagk, 1u));
+        infile >> tagk >> tmp >> tmp >> tmp;
+        auto it = tagkFreq.find(tagk);
+        if(it == tagkFreq.end())
+            tagkFreq.insert(make_pair(tagk, 1U));
         else
-            ++res->second;
+            it->second += 1;
     }
     infile.close();
 
     vector<pair<string, unsigned>> vec(tagkFreq.begin(), tagkFreq.end());
-    sort(vec.begin(), vec.end(), [=](const pair<string, unsigned>& x, const pair<string, unsigned>& y){
-        return x.second > y.second;
-    });
+    sort(vec.begin(), vec.end(),
+        [](const pair<string,unsigned>& a, const pair<string,unsigned>& b)
+        {
+            return a.second > b.second;
+        });
 
-      tarTagkPos = vec[vec.size() / 3].second;
-    for(auto & i : vec)
-        dfValue.insert(i);
+    tarTagkPos = vec[vec.size() / 3].second;
+    for(auto& item : vec)
+    {
+        dfValue.insert(item);
+    }
     ofstream df_feature("df_feature");
-    for(auto &i : vec)
-        df_feature << i.first << " " << i.second << endl;
+    for(auto& item : vec)
+    {
+        df_feature << item.first << " " << item.second << '\n';
+    }
+    df_feature.close();
 }
 
 void queryLogRead(const string& filename, double ratio)
 {
     ifstream yFile(filename);
     string metric, tagk;
-    unsigned num, cntAll = 0, cntNow = 0;
+    unsigned num;
+    unsigned long long cntAll = 0;
+    unsigned long long cntNow = 0;
+
     while(yFile >> metric)
     {
         yFile >> tagk >> num;
         cntAll += num;
     }
     yFile.close();
+
     yFile.open(filename);
     while(yFile >> metric)
     {
         yFile >> tagk >> num;
-        auto res = metricAccessCnt.find(metric);
-        if(res == metricAccessCnt.end())
-            metricAccessCnt.insert(make_pair(metric, 1u));
+        auto it = metricAccessCnt.find(metric);
+        if(it == metricAccessCnt.end())
+            metricAccessCnt.insert(make_pair(metric, 1U));
         else
-            ++res->second;
+            it->second++;
+
         if(cntNow * 100 < cntAll * ratio)
+        {
             highFreqMkInQuery.insert(make_pair(metric + tagk, num));
+        }
         cntNow += num;
     }
+    yFile.close();
 }
 
 void extractFeatures(const string& metric)
 {
-    unordered_map<string, unsigned> tagkScorePre, tagkFreq;
+    unordered_map<string, unsigned> tagkScorePre;
     unordered_map<string, unordered_set<string>> tagkCardPre;
-    for(auto &tmpSk : tmpSks)
+    unordered_map<string, unsigned> tagkFreq;
+
+    for(auto& tmpSk : tmpSks)
     {
-        for(auto &tagkv : tmpSk)
+        for(auto& tagkv : tmpSk)
         {
             auto res1 = tagkScorePre.find(tagkv.first);
             if(dfValue.find(tagkv.first) == dfValue.end())
-                cout << tagkv.first << endl;
-            if(res1 == tagkScorePre.end())
-                tagkScorePre.insert(make_pair(tagkv.first, dfValue.find(tagkv.first)->second));
-
-            auto res2 = tagkFreq.find(tagkv.first);
-            if(res2 == tagkFreq.end())
-                tagkFreq.insert(make_pair(tagkv.first, 1u));
-            else
-                ++res2->second;
-
-            auto res3 = tagkCardPre.find(tagkv.first);
-            if(res3 == tagkCardPre.end())
             {
-                unordered_set<string> tmpSet;
-                tmpSet.insert(tagkv.second);
-                tagkCardPre.insert(make_pair(tagkv.first, tmpSet));
+                cout << tagkv.first << endl;
+            }
+            if(res1 == tagkScorePre.end())
+            {
+                auto df_it = dfValue.find(tagkv.first);
+                tagkScorePre.insert(make_pair(tagkv.first, df_it->second));
+            }
+
+            auto freq_it = tagkFreq.find(tagkv.first);
+            if(freq_it == tagkFreq.end())
+                tagkFreq.insert(make_pair(tagkv.first, 1U));
+            else
+                freq_it->second++;
+
+            auto card_it = tagkCardPre.find(tagkv.first);
+            if(card_it == tagkCardPre.end())
+            {
+                unordered_set<string> st;
+                st.insert(tagkv.second);
+                tagkCardPre.insert(make_pair(tagkv.first, st));
             }
             else
-                res3->second.insert(tagkv.second);
+            {
+                card_it->second.insert(tagkv.second);
+            }
         }
     }
+
     vector<pair<string, unsigned>> tagkScore(tagkScorePre.begin(), tagkScorePre.end());
-    sort(tagkScore.begin(), tagkScore.end(), [=](const pair<string, unsigned>& x, const pair<string, unsigned>& y){
-        return x.second > y.second;
-    });
+    sort(tagkScore.begin(), tagkScore.end(),
+        [](const pair<string,unsigned>& a, const pair<string,unsigned>& b)
+        {
+            return a.second > b.second;
+        });
 
     vector<pair<string, unsigned>> tagkFreqVec(tagkFreq.begin(), tagkFreq.end());
-    sort(tagkFreqVec.begin(), tagkFreqVec.end(), [=](const pair<string, unsigned>& x, const pair<string, unsigned>& y){
-        return x.second > y.second;
-    });
+    sort(tagkFreqVec.begin(), tagkFreqVec.end(),
+        [](const pair<string,unsigned>& a, const pair<string,unsigned>& b)
+        {
+            return a.second > b.second;
+        });
 
     unordered_map<string, unsigned> tagkFreqRank;
-    for(unsigned i = 0; i < tagkFreqVec.size(); ++i)
-        tagkFreqRank.insert(make_pair(tagkFreqVec[i].first, i + 1));
+    for(unsigned i = 0; i < tagkFreqVec.size(); i++)
+    {
+        tagkFreqRank.insert(make_pair(tagkFreqVec[i].first, i+1));
+    }
 
     vector<pair<string, unsigned>> tagkCardVec;
     tagkCardVec.reserve(tagkCardPre.size());
-    for(auto &i : tagkCardPre)
-        tagkCardVec.emplace_back(i.first, i.second.size());
-    sort(tagkCardVec.begin(), tagkCardVec.end(), [=](const pair<string, unsigned>& x, const pair<string, unsigned>& y){
-        return x.second < y.second;
-    });
+    for(auto& entry : tagkCardPre)
+    {
+        tagkCardVec.emplace_back(entry.first, static_cast<unsigned>(entry.second.size()));
+    }
+    sort(tagkCardVec.begin(), tagkCardVec.end(),
+        [](const pair<string,unsigned>& a, const pair<string,unsigned>& b)
+        {
+            return a.second < b.second;
+        });
 
-    unordered_map<string, unsigned> tagkCard, tagkCardRank;
-    for(unsigned i = 0; i < tagkCardVec.size(); ++i)
+    unordered_map<string, unsigned> tagkCard;
+    unordered_map<string, unsigned> tagkCardRank;
+    for(unsigned i = 0; i < tagkCardVec.size(); i++)
     {
         tagkCard.insert(tagkCardVec[i]);
-        tagkCardRank.insert((make_pair(tagkCardVec[i].first, i)));
+        tagkCardRank.insert(make_pair(tagkCardVec[i].first, i));
     }
 
-    unsigned tagkCnt = tagkCardVec.size(), dmSize = metricFreq.find(metric)->second;
+    unsigned tagkCnt = static_cast<unsigned>(tagkCardVec.size());
+    unsigned dmSize = metricFreq.find(metric)->second;
 
-    for(auto &i : tagkScore)
+    for(auto& item : tagkScore)
     {
-        if(!ONLY_TARGET_FEATURES || i.second >= tarTagkPos && highFreqMetric.find(metric) != highFreqMetric.end())
-        features_file << metric << ',' << i.first << ',' << tagkCard.find(i.first)->second << ',' <<
-        tagkCardRank.find(i.first)->second << ',' << (double)tagkCardRank.find(i.first)->second / tagkCnt <<
-        ',' << tagkFreq.find(i.first)->second << ',' << tagkFreqRank.find(i.first)->second << ',' <<
-        (double)tagkFreqRank.find(i.first)->second / tagkCnt << ',' << dmSize << ',' << dfValue.find(i.first)->second <<
-        ',' << (highFreqMkInQuery.find(metric + i.first) != highFreqMkInQuery.end() ?
-                highFreqMkInQuery.find(metric + i.first)->second : 0u) << endl;
-        else if(i.second >= tarTagkPos)
-        lowFreqMetricFeaturesFile << metric << ',' << i.first << ',' << tagkCard.find(i.first)->second << ',' <<
-        tagkCardRank.find(i.first)->second << ',' << (double)tagkCardRank.find(i.first)->second / tagkCnt <<
-        ',' << tagkFreq.find(i.first)->second << ',' << tagkFreqRank.find(i.first)->second << ',' <<
-        (double)tagkFreqRank.find(i.first)->second / tagkCnt << ',' << dmSize << ',' << dfValue.find(i.first)->second <<
-        ',' << (highFreqMkInQuery.find(metric + i.first) != highFreqMkInQuery.end() ?
-                highFreqMkInQuery.find(metric + i.first)->second : 0u) << endl;
+        bool condition = (item.second >= tarTagkPos) && (highFreqMetric.count(metric) > 0);
+        if(!ONLY_TARGET_FEATURES || condition)
+        {
+            features_file << metric << ','
+                << item.first << ','
+                << tagkCard[item.first] << ','
+                << tagkCardRank[item.first] << ','
+                << static_cast<double>(tagkCardRank[item.first]) / tagkCnt << ','
+                << tagkFreq[item.first] << ','
+                << tagkFreqRank[item.first] << ','
+                << static_cast<double>(tagkFreqRank[item.first]) / tagkCnt << ','
+                << dmSize << ','
+                << dfValue[item.first] << ',';
+
+            auto q_it = highFreqMkInQuery.find(metric + item.first);
+            unsigned q_val = (q_it != highFreqMkInQuery.end()) ? q_it->second : 0U;
+            features_file << q_val << '\n';
+        }
+        else if(item.second >= tarTagkPos)
+        {
+            lowFreqMetricFeaturesFile << metric << ','
+                << item.first << ','
+                << tagkCard[item.first] << ','
+                << tagkCardRank[item.first] << ','
+                << static_cast<double>(tagkCardRank[item.first]) / tagkCnt << ','
+                << tagkFreq[item.first] << ','
+                << tagkFreqRank[item.first] << ','
+                << static_cast<double>(tagkFreqRank[item.first]) / tagkCnt << ','
+                << dmSize << ','
+                << dfValue[item.first] << ',';
+
+            auto q_it = highFreqMkInQuery.find(metric + item.first);
+            unsigned q_val = (q_it != highFreqMkInQuery.end()) ? q_it->second : 0U;
+            lowFreqMetricFeaturesFile << q_val << '\n';
+        }
     }
     tmpSks.clear();
 }
@@ -243,42 +323,47 @@ void readFile(const string& filename)
     ifstream infile(filename);
     char sk[LEN], metric[LEN], tagk[LEN], tagv[LEN];
     string lastMetric = "Siannodel";
-    while(infile.getline(sk, LEN - 1))
+
+    while(infile.getline(sk, LEN -1))
     {
         vector<pair<string, string>> tmpSk;
         unsigned i;
-
-        // read the metric part.
         for(i = 1; sk[i] != '\u001E'; ++i)
-            metric[i - 1] = sk[i];
-        metric[i - 1] = '\0';
+        {
+            metric[i-1] = sk[i];
+        }
+        metric[i-1] = '\0';
+
         if(metric != lastMetric)
         {
             if(lastMetric != "Siannodel")
             {
-                //if(!ONLY_TARGET_FEATURES || highFreqMetric.find(metric) != highFreqMetric.end())
-                extractFeatures(metric);
+                extractFeatures(lastMetric);
             }
             lastMetric = metric;
         }
 
-        // read the tagkv part.
         bool now_tagk = true;
         unsigned j = 0;
         for(++i;; ++i)
         {
-            if(sk[i] == '\u001D' || sk[i + 1] == '\0')
+            if(sk[i] == '\u001D' || sk[i+1] == '\0')
             {
                 tagv[j] = '\0';
-                string tagk_str = tagk, tagv_str = tagv;
-                tmpSk.emplace_back(make_pair(tagk_str, tagv_str));
-                if(sk[i + 1] == '\0') break;
+                tmpSk.emplace_back(make_pair(string(tagk), string(tagv)));
+                if(sk[i+1] == '\0')
+                    break;
                 now_tagk = true;
                 j = 0;
                 continue;
             }
-            if(sk[i] == '\u001F' && sk[i - 1] != '\u001F')
-            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
+            if(sk[i] == '\u001F' && sk[i-1] != '\u001F')
+            {
+                now_tagk = false;
+                tagk[j] = '\0';
+                j = 0;
+                continue;
+            }
             if(now_tagk)
                 tagk[j++] = sk[i];
             else
@@ -286,10 +371,8 @@ void readFile(const string& filename)
         }
         tmpSks.emplace_back(tmpSk);
     }
-    //if(!ONLY_TARGET_FEATURES || highFreqMetric.find(metric) != highFreqMetric.end())
     extractFeatures(metric);
     infile.close();
-
     cout << "Finish reading file." << endl;
 }
 
@@ -298,50 +381,63 @@ void extraFeatures(const string& filename)
     ifstream infile(filename);
     char sk[LEN], metric[LEN], tagk[LEN], tagv[LEN];
     string lastMetric = "Siannodel";
-    unordered_map<string, unsigned> tagkFreq, metricCard;
-    ofstream tagkFreqFile("tagkFreq"), metricCardFile("metricCard");
+    unordered_map<string, unsigned> tagkFreq;
+    unordered_map<string, unsigned> metricCard;
+
+    ofstream tagkFreqFile("tagkFreq");
+    ofstream metricCardFile("metricCard");
+
     while(infile.getline(sk, LEN - 1))
     {
         vector<pair<string, string>> tmpSk;
         unsigned i;
-
-        // read the metric part.
         for(i = 1; sk[i] != '\u001E'; ++i)
-            metric[i - 1] = sk[i];
-        metric[i - 1] = '\0';
+        {
+            metric[i-1] = sk[i];
+        }
+        metric[i-1] = '\0';
+
         if(metric != lastMetric)
         {
             if(lastMetric != "Siannodel")
             {
-                metricCardFile << lastMetric << ' ' << metricCard.size() << endl;
-                metricCardFile.clear();
+                metricCardFile << lastMetric << ' ' << metricCard.size() << '\n';
             }
             lastMetric = metric;
         }
 
-        // read the tagkv part.
         bool now_tagk = true;
         unsigned j = 0;
         for(++i;; ++i)
         {
-            if(sk[i] == '\u001D' || sk[i + 1] == '\0')
+            if(sk[i] == '\u001D' || sk[i+1] == '\0')
             {
                 tagv[j] = '\0';
-                string tagk_str = tagk, tagv_str = tagv;
-                if(metricCard.find(tagk_str) == metricCard.end())
-                    metricCard.insert(make_pair(tagk_str, 0));
-                if(tagkFreq.find(tagk_str) == tagkFreq.end())
-                    tagkFreq.insert(make_pair(tagk_str, 1u));
+                string tk(tagk);
+                string tv(tagv);
+                if(metricCard.find(tk) == metricCard.end())
+                    metricCard.insert(make_pair(tk, 0U));
+
+                auto f_it = tagkFreq.find(tk);
+                if(f_it == tagkFreq.end())
+                    tagkFreq.insert(make_pair(tk,1U));
                 else
-                    ++tagkFreq.find(tagk_str)->second;
-                tmpSk.emplace_back(make_pair(tagk_str, tagv_str));
-                if(sk[i + 1] == '\0') break;
+                    f_it->second++;
+
+                tmpSk.emplace_back(make_pair(tk, tv));
+                if(sk[i+1] == '\0')
+                    break;
                 now_tagk = true;
                 j = 0;
                 continue;
             }
-            if(sk[i] == '\u001F' && sk[i - 1] != '\u001F')
-            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
+            if(sk[i] == '\u001F' && sk[i-1] != '\u001F')
+            {
+                now_tagk = false;
+                tagk[j] = '\0';
+                j = 0;
+                continue;
+            }
             if(now_tagk)
                 tagk[j++] = sk[i];
             else
@@ -349,9 +445,11 @@ void extraFeatures(const string& filename)
         }
         tmpSks.emplace_back(tmpSk);
     }
-    metricCardFile << metric << ' ' << metricCard.size() << endl;
-    for(auto &kf : tagkFreq)
-        tagkFreqFile << kf.first << ' ' << kf.second << endl;
+    metricCardFile << metric << ' ' << metricCard.size() << '\n';
+    for(auto& entry : tagkFreq)
+    {
+        tagkFreqFile << entry.first << ' ' << entry.second << '\n';
+    }
     metricCardFile.close();
     tagkFreqFile.close();
     infile.close();
@@ -362,40 +460,44 @@ void allTagsCnt(const string& filename)
     ifstream infile(filename);
     char sk[LEN], metric[LEN], tagk[LEN], tagv[LEN];
     string lastMetric = "Siannodel";
-    unordered_map<string, unsigned> tags;
+    unordered_map<string, int> tags;
     unsigned tagsCnt = 0;
+
     while(infile.getline(sk, LEN - 1))
     {
         vector<pair<string, string>> tmpSk;
         unsigned i;
-
-        // read the metric part.
         for(i = 1; sk[i] != '\u001E'; ++i)
-            metric[i - 1] = sk[i];
-        metric[i - 1] = '\0';
+        {
+            metric[i-1] = sk[i];
+        }
 
-        // read the tagkv part.
         bool now_tagk = true;
         unsigned j = 0;
         for(++i;; ++i)
         {
-            if(sk[i] == '\u001D' || sk[i + 1] == '\0')
+            if(sk[i] == '\u001D' || sk[i+1] == '\0')
             {
                 tagv[j] = '\0';
-                string tagk_str = tagk, tagv_str = tagv;
-                if(tags.find(tagk_str) == tags.end())
+                string tk(tagk);
+                if(tags.find(tk) == tags.end())
                 {
-                    tags.insert(make_pair(tagk_str, 0));
-                    ++tagsCnt;
+                    tags.insert(make_pair(tk,0));
+                    tagsCnt++;
                 }
-                
-                if(sk[i + 1] == '\0') break;
+                if(sk[i+1] == '\0')
+                    break;
                 now_tagk = true;
                 j = 0;
                 continue;
             }
-            if(sk[i] == '\u001F' && sk[i - 1] != '\u001F')
-            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
+            if(sk[i] == '\u001F' && sk[i-1] != '\u001F')
+            {
+                now_tagk = false;
+                tagk[j] = '\0';
+                j = 0;
+                continue;
+            }
             if(now_tagk)
                 tagk[j++] = sk[i];
             else
@@ -412,37 +514,42 @@ void tagsFreqandLen(const string& filename)
     char sk[LEN], metric[LEN], tagk[LEN], tagv[LEN];
     string lastMetric = "Siannodel";
     unordered_map<string, unsigned> tags;
+
     while(infile.getline(sk, LEN - 1))
     {
         vector<pair<string, string>> tmpSk;
         unsigned i;
-
-        // read the metric part.
         for(i = 1; sk[i] != '\u001E'; ++i)
-            metric[i - 1] = sk[i];
-        metric[i - 1] = '\0';
+        {
+            metric[i-1] = sk[i];
+        }
 
-        // read the tagkv part.
         bool now_tagk = true;
         unsigned j = 0;
         for(++i;; ++i)
         {
-            if(sk[i] == '\u001D' || sk[i + 1] == '\0')
+            if(sk[i] == '\u001D' || sk[i+1] == '\0')
             {
                 tagv[j] = '\0';
-                string tagk_str = tagk, tagv_str = tagv;
-                string tagstr = tagk_str + tagv_str;
-                if(tags.find(tagstr) == tags.end())
-                    tags.insert(make_pair(tagstr, 1u));
-                else ++tags.find(tagstr)->second;
-
-                if(sk[i + 1] == '\0') break;
+                string key = string(tagk) + string(tagv);
+                auto it = tags.find(key);
+                if(it == tags.end())
+                    tags.insert(make_pair(key,1U));
+                else
+                    it->second++;
+                if(sk[i+1] == '\0')
+                    break;
                 now_tagk = true;
                 j = 0;
                 continue;
             }
-            if(sk[i] == '\u001F' && sk[i - 1] != '\u001F')
-            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
+            if(sk[i] == '\u001F' && sk[i-1] != '\u001F')
+            {
+                now_tagk = false;
+                tagk[j] = '\0';
+                j = 0;
+                continue;
+            }
             if(now_tagk)
                 tagk[j++] = sk[i];
             else
@@ -450,101 +557,106 @@ void tagsFreqandLen(const string& filename)
         }
     }
 
-    unsigned long long totLen = 0, totFreq = 0;
-    for(auto & i : tags)
-        totLen += i.first.length(), totFreq += i.second;
-    double avgLen = (double)totLen / tags.size(), avgFreq = (double)totFreq / tags.size();
-    // length&freq: 11, 01, 10, 00
-    unsigned cnt11 = 0, cnt01 = 0, cnt10 = 0, cnt00 = 0;
-    double sc11 = 0, sc01 = 0, sc10 = 0, sc00 = 0; // storage cost.
-    for(auto &i : tags)
+    unsigned long long totLen = 0;
+    unsigned long long totFreq = 0;
+    for(auto& p : tags)
     {
-             if(i.first.length() > avgLen)
-            {
-                if(i.second > avgFreq * 10)
-                    ++cnt11, sc11 += i.first.length() * i.second / 1e6;
-                else
-                    ++cnt10, sc10 += i.first.length() * i.second / 1e6;
-            }
-             else
-             {
-                 if(i.second > avgFreq * 10)
-                     ++cnt01, sc01 += i.first.length() * i.second / 1e6;
-                 else
-                     ++cnt00, sc00 += i.first.length() * i.second / 1e6;
-             }
+        totLen += p.first.size();
+        totFreq += p.second;
+    }
+    double avgLen = static_cast<double>(totLen) / tags.size();
+    double avgFreq = static_cast<double>(totFreq) / tags.size();
+
+    unsigned cnt11 = 0, cnt01 = 0, cnt10 = 0, cnt00 = 0;
+    double sc11 = 0.0, sc01 = 0.0, sc10 = 0.0, sc00 = 0.0;
+
+    for(auto& p : tags)
+    {
+        bool longKey = (p.first.size() > avgLen);
+        bool highFreq = (p.second > avgFreq * 10.0);
+        double cost = static_cast<double>(p.first.size() * p.second) / 1e6;
+        if(longKey)
+        {
+            if(highFreq) { cnt11++; sc11 += cost; }
+            else         { cnt10++; sc10 += cost; }
+        }
+        else
+        {
+            if(highFreq) { cnt01++; sc01 += cost; }
+            else         { cnt00++; sc00 += cost; }
+        }
     }
 
     cout << cnt11 << ' ' << cnt01 << ' ' << cnt10 << ' ' << cnt00 << ' ';
-    cout << fixed << setprecision(4) << avgLen << ' ' << avgFreq << endl;
-    cout << fixed << setprecision(4) << sc11 << ' ' << sc01 << ' ' << sc10 << ' ' << sc00 << endl;
+    cout << fixed << setprecision(4) << avgLen << ' ' << avgFreq << '\n';
+    cout << fixed << setprecision(4) << sc11 << ' ' << sc01 << ' ' << sc10 << ' ' << sc00 << '\n';
     infile.close();
 }
-
 
 void featuresShow(const string& filename)
 {
     ifstream infile(filename);
     char sk[LEN], metric[LEN], tagk[LEN], tagv[LEN];
     string lastMetric = "Siannodel";
-    unordered_set<string> tagkSet, tagvSet, tagkvSet;
-    unsigned skCnt = 0, tagPairsCnt = 0;
-    while(infile.getline(sk, LEN - 1))
+    unordered_set<string> tagkSet;
+    unordered_set<string> tagvSet;
+    unordered_set<string> tagkvSet;
+
+    unsigned skCnt = 0;
+    unsigned tagPairsCnt = 0;
+
+    while(infile.getline(sk, LEN -1))
     {
-        ++skCnt;
+        skCnt++;
         vector<pair<string, string>> tmpSk;
         unsigned i;
-
-        // read the metric part.
         for(i = 1; sk[i] != '\u001E'; ++i)
-            metric[i - 1] = sk[i];
-        metric[i - 1] = '\0';
+        {
+            metric[i-1] = sk[i];
+        }
 
-        // read the tagkv part.
         bool now_tagk = true;
         unsigned j = 0;
         for(++i;; ++i)
         {
-            if(sk[i] == '\u001D' || sk[i + 1] == '\0')
+            if(sk[i] == '\u001D' || sk[i+1] == '\0')
             {
                 tagv[j] = '\0';
-
-                tagkSet.insert(tagk), tagvSet.insert(tagv), tagkvSet.insert((string)tagk + (string)tagv), ++tagPairsCnt;
-
-                if(sk[i + 1] == '\0') break;
+                tagkSet.insert(string(tagk));
+                tagvSet.insert(string(tagv));
+                tagkvSet.insert(string(tagk)+string(tagv));
+                tagPairsCnt++;
+                if(sk[i+1] == '\0')
+                    break;
                 now_tagk = true;
                 j = 0;
                 continue;
             }
-            if(sk[i] == '\u001F' && sk[i - 1] != '\u001F')
-            {now_tagk = false; tagk[j] = '\0'; j = 0; continue;}
+            if(sk[i] == '\u001F' && sk[i-1] != '\u001F')
+            {
+                now_tagk = false;
+                tagk[j] = '\0';
+                j = 0;
+                continue;
+            }
             if(now_tagk)
                 tagk[j++] = sk[i];
             else
                 tagv[j++] = sk[i];
         }
     }
-    cout << "series key count: " << skCnt << endl;
-    cout << "tagk count: " << tagkSet.size() << endl;
-    cout << "tagv count: " << tagvSet.size() << endl;
-    cout << "tagkv count: " << tagkvSet.size() << endl;
-    cout << "avg tag pairs: " << (double)tagPairsCnt / (double) skCnt << endl;
+    cout << "series key count: " << skCnt << '\n';
+    cout << "tagk count: " << tagkSet.size() << '\n';
+    cout << "tagv count: " << tagvSet.size() << '\n';
+    cout << "tagkv count: " << tagkvSet.size() << '\n';
+    cout << "avg tag pairs: " << static_cast<double>(tagPairsCnt)/static_cast<double>(skCnt) << '\n';
     infile.close();
 }
 
 int main()
 {
     features_file.open(ONLY_TARGET_FEATURES ? "target_features" : "all_features");
-//    lowFreqMetricFeaturesFile.open("lowFreqMetricFeatures");
-
     string filename = "/home/hst/TimescaleDB/TSDataInKFormat";
     featuresShow(filename);
-//    queryLogRead("718_mk", 95);
-//    pre(filename);
-//    df("metricTagk");
-//    readFile(filename);
-//    extraFeatures(filename);
-//    allTagsCnt(filename);
-//    tagsFreqandLen(filename);
     return 0;
 }
